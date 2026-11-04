@@ -58,6 +58,11 @@
   .cr { display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:8px; margin:8px 0; }
   .cr input, #cModele { width:100%; } #cModele { min-height:300px; font:13px/1.4 ui-monospace, Menlo, Consolas, monospace; }
   .dest { width:100%; margin-top:4px; }
+  .voile { position:fixed; inset:0; background:rgba(0,0,0,.55); z-index:50; display:flex; align-items:center; justify-content:center; padding:12px; }
+  .fenetre { background:var(--card); border:1px solid var(--bd); border-radius:12px; width:min(880px,100%); max-height:94vh; display:flex; flex-direction:column; gap:8px; padding:12px 14px; }
+  .fenetre-tete { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  #edTexte { flex:1; min-height:52vh; font:14px/1.55 Georgia,'Times New Roman',serif; white-space:pre-wrap; resize:vertical; }
+  .fenetre-pied { display:flex; flex-wrap:wrap; gap:8px; }
 </style>
 </head>
 <body>
@@ -175,6 +180,21 @@
 <div id="vide" class="sub" style="margin:0 14px"></div>
 <main id="list"></main>
 <button id="more" hidden>Afficher la suite</button>
+
+<div id="editeur" class="voile" hidden>
+  <div class="fenetre" role="dialog" aria-modal="true" aria-label="Éditeur de lettre">
+    <div class="fenetre-tete"><b id="edTitre">Lettre</b><button id="edFermer" type="button">Fermer</button></div>
+    <p class="hint" id="edInfo" style="margin:0"></p>
+    <textarea id="edTexte" spellcheck="true"></textarea>
+    <div class="fenetre-pied">
+      <button id="edDocx" class="primary" type="button">Télécharger en Word (.docx)</button>
+      <button id="edImprimer" type="button">Imprimer / PDF</button>
+      <button id="edCopier" type="button">Copier le texte</button>
+      <button id="edRetablir" type="button">Rétablir depuis le modèle</button>
+      <button id="edEnvoye" type="button">Marquer « courrier envoyé »</button>
+    </div>
+  </div>
+</div>
 
 <script>
 "use strict";
@@ -453,18 +473,113 @@ function remplirModele(modele, c) {
   };
   return modele.replace(/\{\{(\w+)\}\}/g, (m, k) => (k in v ? v[k] : m));
 }
+/* ---- éditeur de lettre : une lettre modifiable par cible, téléchargeable en Word ---- */
+const LETTRES_KEY = "prospection_lettres_v1";
+let lettresPerso = (() => { try { return JSON.parse(localStorage.getItem(LETTRES_KEY)) || {}; } catch (e) { return {}; } })();
+function sauverLettres() { try { localStorage.setItem(LETTRES_KEY, JSON.stringify(lettresPerso)); } catch (e) { /* stockage indisponible */ } }
+let lettreEnCours = null;
+function modeleActif() { return courrier.modele || MODELE_DEFAUT; }
 function ouvrirLettre(c) {
   if (!courrier.nom || !courrier.email) { setMsg("Renseigne d'abord ton nom et ton email dans « Courrier » (en haut de page).", true); $("courrier").open = true; return; }
-  const modele = courrier.modele || MODELE_DEFAUT;
-  if (modele.includes("{{parcours}}") && !courrier.parcours) { setMsg("Écris d'abord ta phrase de parcours dans « Courrier » (champ « Mon parcours »).", true); $("courrier").open = true; return; }
-  const txt = remplirModele(modele, c);
+  if (modeleActif().includes("{{parcours}}") && !courrier.parcours) { setMsg("Écris d'abord ta phrase de parcours dans « Courrier » (champ « Mon parcours »).", true); $("courrier").open = true; return; }
+  lettreEnCours = c;
+  const perso = lettresPerso[c.siren];
+  $("edTexte").value = perso != null ? perso : remplirModele(modeleActif(), c);
+  $("edTitre").textContent = "Lettre – " + c.nom;
+  $("edInfo").textContent = perso != null
+    ? "Version modifiée par toi, conservée dans ce navigateur. « Rétablir depuis le modèle » repart de zéro."
+    : "Modifie librement le texte : seule cette lettre change, le modèle reste intact. Télécharge-la ensuite en Word, ou imprime-la.";
+  $("editeur").hidden = false; $("edTexte").focus();
+}
+function fermerEditeur() { $("editeur").hidden = true; lettreEnCours = null; }
+function xmlEsc(t) { return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+const CRC_TABLE = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(octets) { let c = 0xFFFFFFFF; for (let i = 0; i < octets.length; i++) c = CRC_TABLE[(c ^ octets[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function zipStocke(fichiers) {   // archive ZIP sans compression : suffisante pour un .docx de quelques Ko
+  const enc = new TextEncoder(), morceaux = [], centrale = [], dosDate = ((2026 - 1980) << 9) | (1 << 5) | 1;
+  let decalage = 0;
+  for (const f of fichiers) {
+    const nom = enc.encode(f.nom), crc = crc32(f.donnees), taille = f.donnees.length;
+    const loc = new DataView(new ArrayBuffer(30));
+    loc.setUint32(0, 0x04034b50, true); loc.setUint16(4, 20, true); loc.setUint16(6, 0x0800, true); loc.setUint16(10, 0, true); loc.setUint16(12, dosDate, true);
+    loc.setUint32(14, crc, true); loc.setUint32(18, taille, true); loc.setUint32(22, taille, true); loc.setUint16(26, nom.length, true);
+    morceaux.push(new Uint8Array(loc.buffer), nom, f.donnees);
+    const cen = new DataView(new ArrayBuffer(46));
+    cen.setUint32(0, 0x02014b50, true); cen.setUint16(4, 20, true); cen.setUint16(6, 20, true); cen.setUint16(8, 0x0800, true); cen.setUint16(14, dosDate, true);
+    cen.setUint32(16, crc, true); cen.setUint32(20, taille, true); cen.setUint32(24, taille, true); cen.setUint16(28, nom.length, true); cen.setUint32(42, decalage, true);
+    centrale.push(new Uint8Array(cen.buffer), nom);
+    decalage += 30 + nom.length + taille;
+  }
+  const tailleCentrale = centrale.reduce((a, p) => a + p.length, 0), fin = new DataView(new ArrayBuffer(22));
+  fin.setUint32(0, 0x06054b50, true); fin.setUint16(8, fichiers.length, true); fin.setUint16(10, fichiers.length, true);
+  fin.setUint32(12, tailleCentrale, true); fin.setUint32(16, decalage, true);
+  const tout = morceaux.concat(centrale, [new Uint8Array(fin.buffer)]), total = tout.reduce((a, p) => a + p.length, 0), res = new Uint8Array(total);
+  let pos = 0; for (const p of tout) { res.set(p, pos); pos += p.length; }
+  return res;
+}
+function docxDepuisTexte(texte) {
+  const enc = new TextEncoder(), W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+  const blocs = String(texte).replace(/\r\n/g, "\n").trim().split(/\n\s*\n/);
+  const paragraphes = blocs.map((bloc) => {
+    const runs = bloc.split("\n").map((ligne, i) => {
+      const gras = /^Objet\s*:/.test(ligne.trim()) ? "<w:rPr><w:b/></w:rPr>" : "";
+      return (i ? "<w:r><w:br/></w:r>" : "") + `<w:r>${gras}<w:t xml:space="preserve">${xmlEsc(ligne)}</w:t></w:r>`;
+    }).join("");
+    return `<w:p><w:pPr><w:spacing w:after="200" w:line="276" w:lineRule="auto"/></w:pPr>${runs}</w:p>`;
+  }).join("");
+  const entete = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  const documentXml = `${entete}<w:document xmlns:w="${W}"><w:body>${paragraphes}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1417" w:right="1417" w:bottom="1417" w:left="1417" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`;
+  const stylesXml = `${entete}<w:styles xmlns:w="${W}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri" w:eastAsia="Calibri"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="fr-FR"/></w:rPr></w:rPrDefault></w:docDefaults></w:styles>`;
+  const types = `${entete}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`;
+  const rels = `${entete}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`;
+  const relsDoc = `${entete}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
+  return zipStocke([{nom: "[Content_Types].xml", donnees: enc.encode(types)}, {nom: "_rels/.rels", donnees: enc.encode(rels)},
+    {nom: "word/document.xml", donnees: enc.encode(documentXml)}, {nom: "word/_rels/document.xml.rels", donnees: enc.encode(relsDoc)},
+    {nom: "word/styles.xml", donnees: enc.encode(stylesXml)}]);
+}
+function telechargerOctets(octets, nom, type) {
+  const url = URL.createObjectURL(new Blob([octets], {type}));
+  const a = document.createElement("a"); a.href = url; a.download = nom; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 1500);
+}
+$("edTexte").addEventListener("input", () => {
+  if (!lettreEnCours) return;
+  const base = remplirModele(modeleActif(), lettreEnCours);
+  if ($("edTexte").value === base) delete lettresPerso[lettreEnCours.siren]; else lettresPerso[lettreEnCours.siren] = $("edTexte").value;
+  sauverLettres();
+});
+$("edRetablir").addEventListener("click", () => {
+  if (!lettreEnCours) return;
+  delete lettresPerso[lettreEnCours.siren]; sauverLettres();
+  $("edTexte").value = remplirModele(modeleActif(), lettreEnCours);
+  $("edInfo").textContent = "Lettre régénérée depuis le modèle.";
+});
+$("edDocx").addEventListener("click", () => {
+  if (!lettreEnCours) return;
+  const nom = ("Lettre - " + lettreEnCours.nom).replace(/[\\/:*?"<>|]/g, "").trim() + ".docx";
+  telechargerOctets(docxDepuisTexte($("edTexte").value), nom, "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+  setMsg(`« ${nom} » téléchargé : ouvre-le depuis la barre de téléchargements de Chrome (clic sur le fichier).`);
+});
+$("edImprimer").addEventListener("click", () => {
+  if (!lettreEnCours) return;
   const w = window.open("", "_blank");
   if (!w) { setMsg("Le navigateur a bloqué la fenêtre : autorise les fenêtres pour ce site.", true); return; }
-  w.document.write(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Lettre – ${esc(c.nom)}</title>
-<style>@page{size:A4;margin:22mm} body{font:12pt/1.5 Georgia,'Times New Roman',serif;white-space:pre-wrap;max-width:170mm;margin:0 auto;padding:10mm 0}</style></head><body>${esc(txt)}</body></html>`);
+  w.document.write(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Lettre – ${esc(lettreEnCours.nom)}</title>
+<style>@page{size:A4;margin:22mm} body{font:12pt/1.5 Georgia,'Times New Roman',serif;white-space:pre-wrap;max-width:170mm;margin:0 auto;padding:10mm 0}</style></head><body>${esc($("edTexte").value)}</body></html>`);
   w.document.close();
-  setMsg("Lettre ouverte dans un nouvel onglet : imprime-la ou enregistre-la en PDF (Ctrl+P). Pense ensuite à cliquer sur « Courrier envoyé ».");
-}
+  if (w.print) setTimeout(() => w.print(), 300);
+});
+$("edCopier").addEventListener("click", () => {
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText($("edTexte").value).then(() => setMsg("Texte de la lettre copié."), () => setMsg("Copie refusée par le navigateur.", true));
+});
+$("edEnvoye").addEventListener("click", () => {
+  if (!lettreEnCours) return;
+  setDecision(lettreEnCours.siren, {statut: "courrier"}); const y = window.scrollY; render(); window.scrollTo(0, y);
+  setMsg("Marqué « courrier envoyé » : pense à cliquer sur « Enregistrer » pour garder cette décision.");
+  fermerEditeur();
+});
+$("edFermer").addEventListener("click", fermerEditeur);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("editeur").hidden) fermerEditeur(); });
 function remplirFormCourrier() {
   $("cNom").value = courrier.nom || ""; $("cAdresse").value = courrier.adresse || ""; $("cVille").value = courrier.ville || "";
   $("cEmail").value = courrier.email || ""; $("cTel").value = courrier.tel || ""; $("cParcours").value = courrier.parcours || ""; $("cModele").value = courrier.modele || MODELE_DEFAUT;
@@ -564,7 +679,7 @@ function aVerifier() {
 function consigneCa(liste) {
   return `Je suis connecté à Capfinancials dans ce navigateur. Pour CHACUN des SIREN ci-dessous, ouvre la fiche https://app.capfinancials.com/company/<SIREN> (une page à la fois, en attendant 5 à 10 secondes entre deux pages, comme le ferait une personne) et relève, sur l'onglet « Informations d'identité » :
 - le nom de la société affiché (raison sociale) ;
-- le chiffre d'affaires de la carte « Chiffre d'affaires… » : si c'est une fourchette (ex. « 50 000 € à 76 000 € »), le minimum et le maximum en euros, sans espace ni symbole ; si c'est un seul chiffre, le même nombre dans les deux colonnes ; vide si rien n'est affiché ;
+- le chiffre d'affaires de la carte « Chiffre d'affaires… » : si c'est une fourchette (ex. « 50 000 € à 76 000 € »), le minimum et le maximum en euros, sans espace ni symbole ; si c'est un seul chiffre, le même nombre dans les deux colonnes ; vide si rien n'est affiché. ATTENTION : si la carte affiche des comptes publiés (« Part à l'export », « Résultat de l'exercice », « Fonds propres »…), relève le chiffre d'affaires lui-même, jamais le résultat ni les fonds propres ; s'il vaut 0, laisse vide ;
 - la tranche d'effectifs, la notation ExtraNote, le statut (actif ou non).
 Règles : ne clique sur aucun bouton d'export, d'achat ou de personnalisation, ne modifie rien. Si une page est introuvable, si un captcha ou un message de limite apparaît, ARRÊTE-TOI et dis-le-moi, sans insister.
 Réponds uniquement par un tableau CSV à séparateur point-virgule, avec cet en-tête exact puis une ligne par SIREN :
