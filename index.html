@@ -457,7 +457,8 @@ function renderSuivi() {
   // ton analyse : calculée dans la page, à partir de tes décisions (y compris celles pas encore enregistrées)
   const U0 = cibles.filter((c) => !c.physique), U = U0.filter((c) => zoneOk(c) && c.ca != null), n = {interessante: 0, a_creuser: 0, ecartee: 0, courrier: 0};
   const horsZone = U0.filter((c) => !zoneOk(c)).length, sansCa = U0.filter((c) => zoneOk(c) && sansInfoCa(c)).length;
-  h += `<div class="sub" style="margin:8px 0">Masquées par défaut : <b>${horsZone}</b> hors de tes départements · <b>${sansCa}</b> en zone sans CA (publié ou estimé) → à vérifier dans « Vérifier les CA sur Capfinancials »</div>`;
+  const sansSite = U0.filter((c) => zoneOk(c) && !sansInfoCa(c) && siteClasse(c) === "non_cherche" && !(etat(c) && etat(c).statut)).length;
+  h += `<div class="sub" style="margin:8px 0">Masquées par défaut : <b>${horsZone}</b> hors de tes départements · <b>${sansCa}</b> en zone sans CA (publié ou estimé) → à vérifier dans « Vérifier les CA sur Capfinancials » · <b>${sansSite}</b> en attente de la recherche de leur site (masquées jusqu'à ce qu'elle soit faite)</div>`;
   let faites = 0, prio = 0, prioOui = 0, relances = 0, calibFaites = 0, calibTotal = 0;
   for (const c of U) {
     const e = etat(c), st = e && e.statut;
@@ -868,6 +869,8 @@ function filtered(over = {}) {
     if (!isNaN(caMin) && !(c.ca != null && c.ca >= caMin * 1000)) return false;
     if (!isNaN(caMax) && !(c.ca != null && c.ca <= caMax * 1000)) return false;
     if (!isNaN(ageMin) && !(c.age != null && c.age >= ageMin)) return false;
+    // tant que le site n'a pas été recherché, la cible n'a rien à montrer : on la masque (sauf si tu as déjà pris une décision, ou si tu demandes « Pas encore recherché »)
+    if (siteClasse(c) === "non_cherche" && site !== "non_cherche" && !s) return false;
     // la détection de vente en ligne n'a pas de sens pour l'« autre digital » (éditeurs, agences…) : ce critère ne s'applique qu'à l'e-commerce
     if (filtreDe(c) === "ecommerce" && (site === "vente" ? !["oui", "probable"].includes(siteClasse(c)) : (site && siteClasse(c) !== site))) return false;
     return true;
