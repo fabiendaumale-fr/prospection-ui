@@ -124,6 +124,8 @@
       <option value="inaccessible">Site illisible par le robot</option>
       <option value="aucun">Aucun site trouvé</option>
       <option value="non_cherche">Pas encore recherché</option></select></label>
+  <label>Filtre
+    <select id="fFiltre"><option value="">Tous</option><option value="ecommerce">E-commerce</option><option value="digital">Autre digital</option></select></label>
   <label>Origine
     <select id="fOrigine"><option value="">Toutes</option><option value="cap">Exports Capfinancials</option>
       <option value="api">API officielle (découverte)</option><option value="web">Sourcing web (tous thèmes)</option></select></label>
@@ -136,7 +138,7 @@
   <label class="inline"><input id="fFiliale" type="checkbox"> Masquer les noms de filiale probable</label>
   <label class="inline"><input id="fPhysique" type="checkbox" checked> Masquer pharmacies, supermarchés, boucheries…</label>
   <label class="inline"><input id="fZone" type="checkbox" checked> Masquer les cibles hors de mes départements</label>
-  <label class="inline"><input id="fSansCa" type="checkbox" checked> Masquer les cibles sans CA (ni publié ni estimé)</label>
+  <label class="inline"><input id="fSansCa" type="checkbox" checked> Masquer les cibles sans CA ni résultat connus</label>
 </section>
 
 <details id="pond" class="panel" hidden>
@@ -184,7 +186,7 @@
     <button id="btnCaLot" class="primary">Préparer le lot (copier la consigne)</button>
   </div>
   <textarea id="caConsigne" rows="7" style="width:100%; margin-top:8px;" readonly placeholder="La consigne apparaît ici."></textarea>
-  <textarea id="caResultats" rows="6" style="width:100%; margin-top:8px;" placeholder="Colle ici le tableau CSV renvoyé : siren;nom_lu;ca_min;ca_max;effectif;notation;statut"></textarea>
+  <textarea id="caResultats" rows="6" style="width:100%; margin-top:8px;" placeholder="Colle ici le tableau CSV renvoyé : siren;nom_lu;ca_min;ca_max;effectif;notation;statut;ca_publie;annee_ca;resultat;annee_resultat;maison_mere"></textarea>
   <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:8px;">
     <button id="btnCaEnreg" class="primary">Enregistrer ces CA</button> <span id="caBilan" class="sub"></span>
   </div>
@@ -454,7 +456,7 @@ function renderSuivi() {
   }
   // ton analyse : calculée dans la page, à partir de tes décisions (y compris celles pas encore enregistrées)
   const U0 = cibles.filter((c) => !c.physique), U = U0.filter((c) => zoneOk(c) && c.ca != null), n = {interessante: 0, a_creuser: 0, ecartee: 0, courrier: 0};
-  const horsZone = U0.filter((c) => !zoneOk(c)).length, sansCa = U0.filter((c) => zoneOk(c) && c.ca == null).length;
+  const horsZone = U0.filter((c) => !zoneOk(c)).length, sansCa = U0.filter((c) => zoneOk(c) && sansInfoCa(c)).length;
   h += `<div class="sub" style="margin:8px 0">Masquées par défaut : <b>${horsZone}</b> hors de tes départements · <b>${sansCa}</b> en zone sans CA (publié ou estimé) → à vérifier dans « Vérifier les CA sur Capfinancials »</div>`;
   let faites = 0, prio = 0, prioOui = 0, relances = 0, calibFaites = 0, calibTotal = 0;
   for (const c of U) {
@@ -474,7 +476,7 @@ $("suiviCorps").addEventListener("click", (ev) => {
   if (ev.target.closest("#btnRelances")) { $("fStatut").value = "relance"; $("fCourrier").value = "tous"; shown = PAGE; touched.clear(); render(); if ($("list").scrollIntoView) $("list").scrollIntoView({behavior: "smooth", block: "start"}); return; }
   if (!ev.target.closest("#btnPrio")) return;
   for (const id of ["fText", "fDep", "fApe", "fCaMin", "fCaMax", "fAge"]) $(id).value = "";
-  $("fStatut").value = "none"; $("fCourrier").value = "non"; $("fSite").value = "vente"; $("fCalib").checked = false; $("fPhysique").checked = true; $("fFiliale").checked = false; $("fZone").checked = true; $("fSansCa").checked = true; $("fOrigine").value = "";
+  $("fStatut").value = "none"; $("fCourrier").value = "non"; $("fSite").value = "vente"; $("fFiltre").value = ""; $("fCalib").checked = false; $("fPhysique").checked = true; $("fFiliale").checked = false; $("fZone").checked = true; $("fSansCa").checked = true; $("fOrigine").value = "";
   shown = PAGE; touched.clear(); render(); if ($("list").scrollIntoView) $("list").scrollIntoView({behavior: "smooth", block: "start"});
 });
 
@@ -677,10 +679,18 @@ $("btnPoidsSave").addEventListener("click", async () => {
 const ZONES_OK = ["idf", "zone_elargie"];
 function zoneOk(c) { return !c.zone || ZONES_OK.includes(c.zone); }
 let caVerifies = {};
+function filtreDe(c) { return c.filtre === "digital" ? "digital" : "ecommerce"; }
+// une cible est « sans information » quand on ne connaît ni son CA, ni un CA ancien publié, ni son résultat (relevés Capfinancials compris)
+function sansInfoCa(c) { return c.ca == null && !(c.ca_v && (c.ca_v.resultat != null || c.ca_v.ca_publie != null)); }
 function appliquerCa() {
   for (const c of cibles) {
     const v = caVerifies[c.siren];
-    if (v && (c.ca == null || c.ca_est)) { const m = v.ca_max ?? v.ca_min; if (m != null) { c.ca = m; c.ca_est = true; } c.ca_v = v; }
+    if (!v) continue;
+    if (c.ca == null || c.ca_est) {
+      // estimation Capfinancials d'abord, sinon dernier CA publié (comptes de résultat devenus confidentiels depuis)
+      const m = v.ca_max ?? v.ca_min ?? v.ca_publie; if (m != null) { c.ca = m; c.ca_est = true; } c.ca_v = v;
+    }
+    if (c.resultat == null && v.resultat != null) { c.resultat = v.resultat; c.resultat_v = v; c.ca_v = c.ca_v || v; }
   }
 }
 function caTexte(c) {
@@ -689,6 +699,9 @@ function caTexte(c) {
     return `${a != null && b != null && a !== b ? fmtEur(a) + " – " + fmtEur(b) : fmtEur(b ?? a)} (estimation Capfinancials${c.ca_v.date ? " du " + fmtDate(c.ca_v.date) : ""})`
       + (c.ca_v.alerte ? " ⚠ nom lu différent" : "");
   }
+  if (c.ca_v && c.ca_v.ca_publie != null)
+    return `${fmtEur(c.ca_v.ca_publie)} (dernier CA publié${c.ca_v.annee_ca ? ", exercice " + c.ca_v.annee_ca : ""} · comptes de résultat confidentiels depuis)`;
+  if (c.ca_v) return "non publié (confidentiel) · relevé Capfinancials" + (c.ca_v.date ? " du " + fmtDate(c.ca_v.date) : "");
   return fmtEur(c.ca) + (c.ca_est ? " (estimé)" : "");
 }
 function normNom(t) {
@@ -702,33 +715,39 @@ function aVerifier() {
     .sort((a, b) => vente(a) - vente(b) || a.nom.localeCompare(b.nom));
 }
 function consigneCa(liste) {
-  return `Je suis connecté à Capfinancials dans ce navigateur. Pour CHACUN des SIREN ci-dessous, ouvre la fiche https://app.capfinancials.com/company/<SIREN> (une page à la fois, en attendant 5 à 10 secondes entre deux pages, comme le ferait une personne) et relève, sur l'onglet « Informations d'identité » :
+  return `Je suis connecté à Capfinancials dans ce navigateur. Pour CHACUN des SIREN ci-dessous, ouvre la fiche https://app.capfinancials.com/company/<SIREN> (une page à la fois, en attendant 5 à 10 secondes entre deux pages, comme le ferait une personne). La fiche est très longue : ne lis pas toute la page avec un outil de texte ; exécute plutôt un petit script JavaScript sur document.body.innerText qui ne renvoie que les lignes utiles ci-dessous. Relève :
 - le nom de la société affiché (raison sociale) ;
-- le chiffre d'affaires de la carte « Chiffre d'affaires… » : si c'est une fourchette (ex. « 50 000 € à 76 000 € »), le minimum et le maximum en euros, sans espace ni symbole ; si c'est un seul chiffre, le même nombre dans les deux colonnes ; vide si rien n'est affiché. ATTENTION : si la carte affiche des comptes publiés (« Part à l'export », « Résultat de l'exercice », « Fonds propres »…), relève le chiffre d'affaires lui-même, jamais le résultat ni les fonds propres ; s'il vaut 0, laisse vide ;
-- la tranche d'effectifs, la notation ExtraNote, le statut (actif ou non).
+- le chiffre d'affaires ESTIMÉ, seulement si la fiche affiche une fourchette (ex. « 50 000 € à 76 000 € ») : le minimum et le maximum en euros, sans espace ni symbole ; si c'est un seul chiffre, le même nombre dans les deux colonnes (ca_min, ca_max) ; sinon laisse vide ;
+- le dernier chiffre d'affaires PUBLIÉ (ca_publie) et son exercice (annee_ca), lus dans « Chiffres clés » : prends le dernier exercice dont le chiffre d'affaires est supérieur à 0 (quand le compte de résultat est « confidentiel », les exercices récents affichent 0 : ne les prends pas, laisse ca_publie vide s'ils sont tous à 0) ;
+- le résultat de l'exercice (resultat, avec son signe moins s'il est négatif) et son exercice (annee_resultat), pour le dernier exercice où il est publié : il l'est souvent même quand le chiffre d'affaires est confidentiel ;
+- la maison mère (ligne « Maison mère » de « Informations de l'entreprise ») en toutes lettres, vide s'il n'y en a pas ;
+- la tranche d'effectifs, la notation (sur 10) et le statut de la société (actif ou non).
 Règles : ne clique sur aucun bouton d'export, d'achat ou de personnalisation, ne modifie rien. Si une page est introuvable, si un captcha ou un message de limite apparaît, ARRÊTE-TOI et dis-le-moi, sans insister.
 Réponds uniquement par un tableau CSV à séparateur point-virgule, avec cet en-tête exact puis une ligne par SIREN :
-siren;nom_lu;ca_min;ca_max;effectif;notation;statut
+siren;nom_lu;ca_min;ca_max;effectif;notation;statut;ca_publie;annee_ca;resultat;annee_resultat;maison_mere
 
 SIREN à vérifier (${liste.length}) :
 ${liste.map((c) => c.siren + " (" + c.nom + ")").join("\n")}`;
 }
 function parserCa(texte) {
   const lignes = String(texte || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean), out = [];
-  let colonnes = ["siren", "nom_lu", "ca_min", "ca_max", "effectif", "notation", "statut"];
+  let colonnes = ["siren", "nom_lu", "ca_min", "ca_max", "effectif", "notation", "statut", "ca_publie", "annee_ca", "resultat", "annee_resultat", "maison_mere"];
   const nombre = (x) => {
     const t = String(x || "").trim().toLowerCase().replace(/\s/g, "");
     if (!t) return null;
     const m = t.match(/^([\d.,]+)(m|k)/); if (m) return Math.round(parseFloat(m[1].replace(",", ".")) * (m[2] === "m" ? 1e6 : 1e3));
     const n = parseInt(t.replace(/[^\d]/g, ""), 10); return isNaN(n) ? null : n;
   };
+  const signe = (x) => { const t = String(x || "").trim(); const neg = /^[-\u2212\u2013]/.test(t); const n = nombre(t.replace(/^[-\u2212\u2013]\s*/, "")); return n != null && neg ? -n : n; };
+  const annee = (x) => { const m = String(x || "").match(/(20\d\d|19\d\d)/); return m ? parseInt(m[1], 10) : null; };
   for (const l of lignes) {
     const sep = l.includes(";") ? ";" : l.includes("\t") ? "\t" : ",";
     const cases = l.split(sep).map((x) => x.trim().replace(/^"|"$/g, ""));
     if (/^siren$/i.test(cases[0])) { colonnes = cases.map((x) => x.toLowerCase()); continue; }
     const r = {}; colonnes.forEach((k, i) => r[k] = cases[i] ?? "");
     const siren = String(r.siren || "").replace(/\D/g, "");
-    if (siren.length === 9) out.push({siren, nom_lu: r.nom_lu || "", ca_min: nombre(r.ca_min), ca_max: nombre(r.ca_max), effectif: r.effectif || "", notation: r.notation || "", statut: r.statut || ""});
+    if (siren.length === 9) out.push({siren, nom_lu: r.nom_lu || "", ca_min: nombre(r.ca_min), ca_max: nombre(r.ca_max), effectif: r.effectif || "", notation: r.notation || "", statut: r.statut || "",
+      ca_publie: nombre(r.ca_publie), annee_ca: annee(r.annee_ca), resultat: signe(r.resultat), annee_resultat: annee(r.annee_resultat), maison_mere: r.maison_mere || ""});
   }
   return out;
 }
@@ -750,9 +769,10 @@ $("btnCaEnreg").addEventListener("click", async () => {
   for (const r of lues) {
     const c = connus.get(r.siren); if (!c) { inconnues++; continue; }
     const alerte = !nomCorrespond(c.nom, r.nom_lu);
-    if (r.ca_min == null && r.ca_max == null) sansCa++;
+    if (r.ca_min == null && r.ca_max == null && r.ca_publie == null && r.resultat == null) sansCa++;
     if (alerte) douteux.push(r.siren);
-    nouvelles[r.siren] = {ca_min: r.ca_min, ca_max: r.ca_max ?? r.ca_min, effectif: r.effectif, notation: r.notation, statut: r.statut, nom_lu: r.nom_lu, alerte, date: maj};
+    nouvelles[r.siren] = {ca_min: r.ca_min, ca_max: r.ca_max ?? r.ca_min, effectif: r.effectif, notation: r.notation, statut: r.statut, nom_lu: r.nom_lu, alerte, date: maj,
+      ca_publie: r.ca_publie, annee_ca: r.annee_ca, resultat: r.resultat, annee_resultat: r.annee_resultat, maison_mere: r.maison_mere};
   }
   try {
     $("btnCaEnreg").disabled = true; setMsg("Enregistrement des CA…");
@@ -822,7 +842,7 @@ function filtered(over = {}) {
   const t = $("fText").value.trim().toLowerCase(), st = over.st ?? $("fStatut").value, cr = over.cr ?? $("fCourrier").value, apes = $("fApe").value.split(",").map((x) => x.trim()).filter(Boolean);
   const deps = $("fDep").value.split(",").map((x) => x.trim()).filter(Boolean);
   const caMin = parseFloat($("fCaMin").value), caMax = parseFloat($("fCaMax").value), ageMin = parseFloat($("fAge").value);
-  const site = $("fSite").value, calib = $("fCalib").checked, noFil = $("fFiliale").checked, noPhys = $("fPhysique").checked;
+  const fFiltre = $("fFiltre").value, site = $("fSite").value, calib = $("fCalib").checked, noFil = $("fFiliale").checked, noPhys = $("fPhysique").checked;
   let out = cibles.filter((c) => {
     const e = etat(c), s = e ? e.statut : null;
     if (st === "none" && s && !touched.has(c.siren)) return false;  // une carte qu'on vient de traiter reste visible
@@ -838,7 +858,8 @@ function filtered(over = {}) {
     if (calib && !c.calib) return false;
     if (noFil && c.filiale) return false;
     if ($("fZone").checked && !zoneOk(c)) return false;
-    if ($("fSansCa").checked && c.ca == null && !(c.source || "").startsWith("api:casse_vhu")) return false;
+    if ($("fSansCa").checked && sansInfoCa(c) && !(c.source || "").startsWith("api:casse_vhu")) return false;
+    if (fFiltre && filtreDe(c) !== fFiltre) return false;
     if (!correspondOrigine(c, $("fOrigine").value)) return false;
     if (noPhys && c.physique) return false;
     if (t && !(`${c.nom} ${c.siren} ${c.ville} ${c.ape} ${c.cp} ${c.source || ""}`).toLowerCase().includes(t)) return false;
@@ -847,7 +868,8 @@ function filtered(over = {}) {
     if (!isNaN(caMin) && !(c.ca != null && c.ca >= caMin * 1000)) return false;
     if (!isNaN(caMax) && !(c.ca != null && c.ca <= caMax * 1000)) return false;
     if (!isNaN(ageMin) && !(c.age != null && c.age >= ageMin)) return false;
-    if (site === "vente" ? !["oui", "probable"].includes(siteClasse(c)) : (site && siteClasse(c) !== site)) return false;
+    // la détection de vente en ligne n'a pas de sens pour l'« autre digital » (éditeurs, agences…) : ce critère ne s'applique qu'à l'e-commerce
+    if (filtreDe(c) === "ecommerce" && (site === "vente" ? !["oui", "probable"].includes(siteClasse(c)) : (site && siteClasse(c) !== site))) return false;
     return true;
   });
   const k = $("fSort").value;
@@ -864,6 +886,7 @@ function card(c) {
   const eff = EFFECTIFS[c.effectif] || c.effectif || "effectif inconnu";
   const chips = [];
   if (c.filiale) chips.push(chip("nom de filiale probable", "warn"));
+  if (filtreDe(c) === "digital") chips.push(chip("autre digital", ""));
   if ((c.source || "").startsWith("web:")) chips.push(chip("sourcée par le web : " + c.source.slice(4), ""));
   if (c.holding) chips.push(chip("holding : " + c.holding, ""));
   const sc = siteClasse(c);
@@ -892,7 +915,8 @@ function card(c) {
     <div class="chips">${chips.join("")}</div>
     <div class="facts">
       <div><b>CA</b> ${caTexte(c)}${c.annee_comptes && !c.ca_v ? " · comptes " + c.annee_comptes : ""}</div>
-      <div><b>Résultat net</b> ${c.resultat == null ? "?" : fmtEur(c.resultat)}${c.marge != null ? " (" + c.marge + " %)" : ""} <span class="sub">– peu parlant pour une TPE</span></div>
+      ${c.ca_v && c.ca_v.maison_mere ? `<div><b>Maison mère</b> ${esc(c.ca_v.maison_mere)}</div>` : ""}
+      <div><b>Résultat net</b> ${c.resultat == null ? "?" : fmtEur(c.resultat)}${c.resultat_v && c.resultat_v.annee_resultat ? " (exercice " + c.resultat_v.annee_resultat + ", relevé Capfinancials)" : ""}${c.marge != null ? " (" + c.marge + " %)" : ""} <span class="sub">– peu parlant pour une TPE</span></div>
       <div><b>Dirigeants</b> ${esc(c.dirigeants) || "—"}</div>
       ${c.holding_dirigeants ? `<div><b>Dirigeants de la holding</b> ${esc(c.holding_dirigeants)}</div>` : ""}
       <div><b>Signaux</b> ${esc(c.signaux) || "—"}</div>
@@ -956,7 +980,7 @@ $("btnSettings").addEventListener("click", () => { $("setup").hidden = !$("setup
 $("btnCfgSave").addEventListener("click", () => { cfg = {repo: $("inRepo").value.trim(), token: $("inToken").value.trim()}; saveCfg(); loadAll(); });
 $("btnCfgClear").addEventListener("click", () => { cfg = {repo: cfg.repo}; saveCfg(); $("inToken").value = ""; setMsg("Jeton effacé de ce navigateur."); });
 $("more").addEventListener("click", () => { shown += PAGE; render(); });
-["fText", "fStatut", "fCourrier", "fDep", "fApe", "fCaMin", "fCaMax", "fAge", "fSite", "fSort", "fCalib", "fScore", "fFiliale", "fPhysique", "fOrigine", "fZone", "fSansCa"].forEach((id) =>
+["fText", "fStatut", "fCourrier", "fDep", "fApe", "fCaMin", "fCaMax", "fAge", "fSite", "fSort", "fCalib", "fScore", "fFiliale", "fPhysique", "fOrigine", "fFiltre", "fZone", "fSansCa"].forEach((id) =>
   $(id).addEventListener("input", () => { shown = PAGE; touched.clear(); render(); }));
 window.addEventListener("beforeunload", (e) => { if (Object.keys(pending).length) { e.preventDefault(); e.returnValue = ""; } });
 
