@@ -44,7 +44,7 @@
   .actions { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; align-items:center; }
   .actions button.on { color:#fff; border-color:transparent; }
   .actions button.on.interessante { background:var(--ok); } .actions button.on.a_creuser { background:var(--warn); }
-  .actions button.on.ecartee { background:var(--ko); } .actions button.on.courrier { background:var(--acc); }
+  .actions button.on.ecartee { background:var(--ko); } .actions button.on.courrier, .actions button.on.suite { background:var(--acc); }
   .note { width:100%; margin-top:6px; min-height:34px; resize:vertical; }
   details.sc { font-size:12.5px; color:var(--mut); margin-top:6px; }
   .dirty { font-size:12px; color:var(--warn); }
@@ -103,6 +103,7 @@
       <option value="interessante">Intéressantes</option><option value="a_creuser">À creuser</option>
       <option value="ecartee">Écartées</option><option value="courrier">Courrier envoyé</option>
       <option value="relance">Relances à faire (courrier de plus de 21 jours)</option>
+      <option value="reponse">Suite : réponse reçue</option><option value="etude">Suite : étude en cours</option><option value="abandon">Suite : abandonné</option>
     </select></label>
   <label>Courrier
     <select id="fCourrier">
@@ -116,7 +117,7 @@
   <label>APE commence par<input id="fApe" placeholder="ex : 47, 4791"></label>
   <label>CA min (k€)<input id="fCaMin" type="number" min="0"></label>
   <label>CA max (k€)<input id="fCaMax" type="number" min="0"></label>
-  <label>Âge min<input id="fAge" type="number" min="0"></label>
+  <label title="Âge du dirigeant le plus âgé identifié (société, ou holding patrimoniale qui la détient)">Âge dirigeant<select id="fAge"><option value="">Tous</option><option value="55">55 ans et plus</option><option value="60">60 ans et plus</option></select></label>
   <label>Site
     <select id="fSite"><option value="">Tous</option><option value="vente">Vente en ligne (plateforme détectée ou panier probable)</option>
       <option value="oui">Plateforme e-commerce détectée (Shopify, PrestaShop…)</option>
@@ -221,6 +222,8 @@ const MOTIFS = ["B2B / grossiste", "Filiale de groupe", "Pas de vente en ligne",
                 "Produit ou marque sans intérêt", "Autre"];
 // Motifs que les données ne peuvent pas voir : ils n'entrent pas dans la mesure du score
 const NON_OBS = ["Communautaire / clientèle de niche", "Non transmissible (activité liée à la personne)", "Produit ou marque sans intérêt"];
+const SUITES = [["reponse", "Réponse reçue"], ["etude", "Étude en cours"], ["abandon", "Abandonné"]];   // suite d'un courrier envoyé
+const SUITE_KEYS = SUITES.map((x) => x[0]);
 const STATUTS = [["interessante", "Intéressante"], ["a_creuser", "À creuser"], ["ecartee", "Écartée"], ["courrier", "Courrier envoyé"]];
 const EFFECTIFS = {"00":"0 salarié","01":"1-2 salariés","02":"3-5 salariés","03":"6-9 salariés","11":"10-19 salariés",
   "12":"20-49 salariés","21":"50-99 salariés","22":"100-199 salariés","31":"200-249 salariés","32":"250-499 salariés",
@@ -455,19 +458,19 @@ function renderSuivi() {
       ${Object.keys(ps).length ? "— " + Object.entries(ps).map(([k, v]) => `${esc(k)} : ${v.toLocaleString("fr-FR")}`).join(" · ") : ""}</div>`;
   }
   // ton analyse : calculée dans la page, à partir de tes décisions (y compris celles pas encore enregistrées)
-  const U0 = cibles.filter((c) => !c.physique), U = U0.filter((c) => zoneOk(c) && c.ca != null), n = {interessante: 0, a_creuser: 0, ecartee: 0, courrier: 0};
+  const U0 = cibles.filter((c) => !c.physique), U = U0.filter((c) => zoneOk(c) && c.ca != null), n = {interessante: 0, a_creuser: 0, ecartee: 0, courrier: 0}, sv = {reponse: 0, etude: 0, abandon: 0};
   const horsZone = U0.filter((c) => !zoneOk(c)).length, sansCa = U0.filter((c) => zoneOk(c) && sansInfoCa(c)).length;
   const sansSite = U0.filter((c) => zoneOk(c) && !sansInfoCa(c) && siteClasse(c) === "non_cherche" && !(etat(c) && etat(c).statut)).length;
   h += `<div class="sub" style="margin:8px 0">Masquées par défaut : <b>${horsZone}</b> hors de tes départements · <b>${sansCa}</b> en zone sans CA (publié ou estimé) → à vérifier dans « Vérifier les CA sur Capfinancials » · <b>${sansSite}</b> en attente de la recherche de leur site (masquées jusqu'à ce qu'elle soit faite)</div>`;
   let faites = 0, prio = 0, prioOui = 0, relances = 0, calibFaites = 0, calibTotal = 0;
   for (const c of U) {
     const e = etat(c), st = e && e.statut;
-    if (st) { faites++; if (st in n) n[st]++; if (aRelancer(c)) relances++; }
+    if (st) { faites++; if (st in n) n[st]++; if (aRelancer(c)) relances++; if (e.suite in sv) sv[e.suite]++; }
     else if (["oui", "probable"].includes(siteClasse(c))) { prio++; if (siteClasse(c) === "oui") prioOui++; }
     if (c.calib) { calibTotal++; if (st) calibFaites++; }
   }
   h += ligneSuivi("5. Ton analyse", faites, U.length,
-    `${n.interessante} intéressantes · ${n.a_creuser} à creuser · ${n.ecartee} écartées · ${n.courrier} courriers envoyés`);
+    `${n.interessante} intéressantes · ${n.a_creuser} à creuser · ${n.ecartee} écartées · ${n.courrier} courriers envoyés (suite : ${sv.reponse} réponse(s) reçue(s) · ${sv.etude} en étude · ${sv.abandon} abandonnée(s))`);
   h += `<div class="sub">À examiner en priorité (vente en ligne détectée ou probable, sans décision) : <b>${prio}</b>
     (${prioOui} avec plateforme détectée, ${prio - prioOui} avec panier probable) ${prio ? '<button id="btnPrio" type="button">Les afficher</button>' : ""} · échantillon de calibration étiqueté : ${calibFaites} / ${calibTotal} · relances à faire : <b class="${relances ? "alerte" : ""}">${relances}</b> ${relances ? '<button id="btnRelances" type="button">Les afficher</button>' : ""}</div>`;
   $("suiviCorps").innerHTML = h;
@@ -516,7 +519,7 @@ function ouvrirLettre(c) {
   $("edTitre").textContent = "Lettre – " + c.nom;
   $("edInfo").textContent = perso != null
     ? "Version modifiée par toi, conservée dans ce navigateur. « Rétablir depuis le modèle » repart de zéro."
-    : "Modifie librement le texte : seule cette lettre change, le modèle reste intact. Télécharge-la ensuite en Word, ou imprime-la.";
+    : "Modifie librement le texte : seule cette lettre change, le modèle reste intact. Télécharge-la ensuite en Word, ou imprime-la. Mise en page prévue pour une enveloppe à fenêtre (DL, fenêtre à gauche) : l'adresse du destinataire se place dans la fenêtre, plie la lettre en trois.";
   $("editeur").hidden = false; $("edTexte").focus();
 }
 function fermerEditeur() { $("editeur").hidden = true; lettreEnCours = null; }
@@ -545,18 +548,35 @@ function zipStocke(fichiers) {   // archive ZIP sans compression : suffisante po
   let pos = 0; for (const p of tout) { res.set(p, pos); pos += p.length; }
   return res;
 }
+/* Mise en page « enveloppe à fenêtre » (DL 110 × 220, fenêtre à gauche, lettre A4 pliée en trois) :
+   bloc destinataire à 20 mm du bord gauche et entre 50 et 95 mm du haut, 90 mm de large. Le bloc destinataire est
+   celui qui commence par « À l'attention » (sinon le deuxième bloc du texte). */
+const FEN = {haut: 2835, bas: 5386, marge: 1134, interligne: 280};   // en twips (1 mm ≈ 56,7) ; interligne exact de 14 pt
+function decouperLettre(texte) {
+  const blocs = String(texte).replace(/\r\n/g, "\n").trim().split(/\n\s*\n/);
+  let i = blocs.findIndex((b) => /^\s*À l'attention/.test(b));
+  if (i < 0 && blocs.length > 3) i = 1;
+  return {blocs, adresse: i};
+}
 function docxDepuisTexte(texte) {
   const enc = new TextEncoder(), W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-  const blocs = String(texte).replace(/\r\n/g, "\n").trim().split(/\n\s*\n/);
-  const paragraphes = blocs.map((bloc) => {
+  const {blocs, adresse} = decouperLettre(texte);
+  let y = FEN.marge;   // position verticale courante (twips depuis le haut de la page), pour caler le bloc destinataire
+  const paragraphes = blocs.map((bloc, k) => {
+    const nb = bloc.split("\n").length;
     const runs = bloc.split("\n").map((ligne, i) => {
       const gras = /^Objet\s*:/.test(ligne.trim()) ? "<w:rPr><w:b/></w:rPr>" : "";
       return (i ? "<w:r><w:br/></w:r>" : "") + `<w:r>${gras}<w:t xml:space="preserve">${xmlEsc(ligne)}</w:t></w:r>`;
     }).join("");
+    if (adresse >= 0 && k < adresse) { y += nb * FEN.interligne + 200; return `<w:p><w:pPr><w:spacing w:after="200" w:line="${FEN.interligne}" w:lineRule="exact"/></w:pPr>${runs}</w:p>`; }
+    if (k === adresse) {
+      const avant = Math.max(0, FEN.haut - y), apres = Math.max(200, FEN.bas - FEN.haut - nb * FEN.interligne);
+      return `<w:p><w:pPr><w:spacing w:before="${avant}" w:after="${apres}" w:line="${FEN.interligne}" w:lineRule="exact"/><w:ind w:right="4536"/></w:pPr>${runs}</w:p>`;
+    }
     return `<w:p><w:pPr><w:spacing w:after="200" w:line="276" w:lineRule="auto"/></w:pPr>${runs}</w:p>`;
   }).join("");
   const entete = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
-  const documentXml = `${entete}<w:document xmlns:w="${W}"><w:body>${paragraphes}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1417" w:right="1417" w:bottom="1417" w:left="1417" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`;
+  const documentXml = `${entete}<w:document xmlns:w="${W}"><w:body>${paragraphes}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`;
   const stylesXml = `${entete}<w:styles xmlns:w="${W}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri" w:eastAsia="Calibri"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="fr-FR"/></w:rPr></w:rPrDefault></w:docDefaults></w:styles>`;
   const types = `${entete}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`;
   const rels = `${entete}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`;
@@ -588,12 +608,18 @@ $("edDocx").addEventListener("click", () => {
   telechargerOctets(docxDepuisTexte($("edTexte").value), nom, "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
   setMsg(`« ${nom} » téléchargé : ouvre-le depuis la barre de téléchargements de Chrome (clic sur le fichier).`);
 });
+function corpsImpression(texte) {   // même mise en page que le Word : destinataire dans la zone de la fenêtre
+  const {blocs, adresse} = decouperLettre(texte), p = (b) => `<p>${esc(b).replace(/\n/g, "<br>")}</p>`;
+  if (adresse < 0) return blocs.map(p).join("");
+  return `<div class="tete">${blocs.slice(0, adresse).map(p).join("")}<div class="adr">${p(blocs[adresse])}</div></div>${blocs.slice(adresse + 1).map(p).join("")}`;
+}
 $("edImprimer").addEventListener("click", () => {
   if (!lettreEnCours) return;
   const w = window.open("", "_blank");
   if (!w) { setMsg("Le navigateur a bloqué la fenêtre : autorise les fenêtres pour ce site.", true); return; }
   w.document.write(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Lettre – ${esc(lettreEnCours.nom)}</title>
-<style>@page{size:A4;margin:22mm} body{font:12pt/1.5 Georgia,'Times New Roman',serif;white-space:pre-wrap;max-width:170mm;margin:0 auto;padding:10mm 0}</style></head><body>${esc($("edTexte").value)}</body></html>`);
+<style>@page{size:A4;margin:20mm} body{font:11pt/1.4 Georgia,'Times New Roman',serif;margin:0} p{margin:0 0 4mm}
+.tete{position:relative;height:80mm} .adr{position:absolute;left:0;top:30mm;width:90mm;height:45mm;overflow:hidden} .adr p{margin:0}</style></head><body>${corpsImpression($("edTexte").value)}</body></html>`);
   w.document.close();
   if (w.print) setTimeout(() => w.print(), 300);
 });
@@ -818,12 +844,12 @@ function etat(c) { return pending[c.siren] || decisions[c.siren] || null; }
 /* courrier : envoyé = une date d'envoi existe (quel que soit le statut de la cible) ; relance = 21 j après le DERNIER contact */
 function dernierContact(e) { return [e && e.courrier_le, e && e.relance_le].filter(Boolean).sort().pop() || null; }
 function courrierEnvoye(c) { const e = etat(c); return !!(e && (e.courrier_le || e.statut === "courrier")); }
-function aRelancer(c) { const e = etat(c); return !!(e && e.statut === "courrier" && (jours(dernierContact(e)) ?? 0) >= 21); }
+function aRelancer(c) { const e = etat(c); return !!(e && e.statut === "courrier" && !e.suite && (jours(dernierContact(e)) ?? 0) >= 21); }   // une réponse, une étude ou un abandon met fin aux relances
 const ONGLETS = [["none", "non", "À examiner"], ["interessante", "non", "Intéressantes (non contactées)"], ["a_creuser", "non", "À creuser"],
-  ["all", "envoye", "Courriers envoyés"], ["relance", "tous", "À relancer"], ["ecartee", "tous", "Écartées"], ["all", "tous", "Toutes"]];
+  ["all", "envoye", "Courriers envoyés"], ["relance", "tous", "À relancer"], ["reponse", "tous", "Réponse reçue"], ["etude", "tous", "Étude en cours"], ["abandon", "tous", "Abandonnés"], ["ecartee", "tous", "Écartées"], ["all", "tous", "Toutes"]];
 function renderOnglets() {
   const vs = $("fStatut").value, vc = $("fCourrier").value;
-  const actif = ONGLETS.findIndex(([st, cr]) => vs === st && (vc === cr || st === "courrier" || st === "relance"));
+  const actif = ONGLETS.findIndex(([st, cr]) => vs === st && (vc === cr || st === "courrier" || st === "relance" || SUITE_KEYS.includes(st)));
   $("onglets").innerHTML = ONGLETS.map(([st, cr, label], i) =>
     `<button type="button" data-onglet="${i}" class="${i === actif ? "on" : ""}">${label} <b>${filtered({st, cr}).length}</b></button>`).join("");
 }
@@ -847,13 +873,14 @@ function filtered(over = {}) {
   let out = cibles.filter((c) => {
     const e = etat(c), s = e ? e.statut : null;
     if (st === "none" && s && !touched.has(c.siren)) return false;  // une carte qu'on vient de traiter reste visible
-    if (st === "relance") { if (!aRelancer(c)) return false; }
+    if (SUITE_KEYS.includes(st)) { if (!(e && e.suite === st)) return false; }
+    else if (st === "relance") { if (!aRelancer(c)) return false; }
     else if (st !== "none" && st !== "all" && s !== st) return false;
-    if (st !== "courrier" && st !== "relance") {      // le filtre « Courrier » sépare les cibles déjà contactées des nouvelles
+    if (st !== "courrier" && st !== "relance" && !SUITE_KEYS.includes(st)) {      // le filtre « Courrier » sépare les cibles déjà contactées des nouvelles
       const env = courrierEnvoye(c);
       if (cr === "non" && env) return false;
       if (cr === "envoye" && !env) return false;
-      if (cr === "attente" && !(env && s === "courrier" && !aRelancer(c))) return false;
+      if (cr === "attente" && !(env && s === "courrier" && !aRelancer(c) && !(e && e.suite))) return false;
       if (cr === "relance" && !aRelancer(c)) return false;
     }
     if (calib && !c.calib) return false;
@@ -933,6 +960,7 @@ function card(c) {
       ${e.relance_le ? `· relancé le <input type="date" data-act="relance_le" data-siren="${esc(c.siren)}" value="${esc(e.relance_le)}">` : ""}
       (dernier contact il y a ${jours(dernierContact(e)) ?? "?"} j)${aRelancer(c) ? " – <b>relance à faire</b>" : ""}
       ${s === "courrier" ? `<button type="button" data-act="relance" data-siren="${esc(c.siren)}">Relance envoyée</button>` : ""}</div>` : ""}
+    ${e && (e.courrier_le || e.relance_le || s === "courrier") ? `<div class="actions suite"><span class="sub">Suite du courrier :</span>${SUITES.map(([k, l]) => `<button type="button" data-act="suite" data-siren="${esc(c.siren)}" data-suite="${k}" class="${e.suite === k ? "on suite" : ""}">${l}</button>`).join("")}${e.suite && e.suite_le ? `<span class="sub">depuis le ${esc(fmtDate(e.suite_le))}</span>` : ""}</div>` : ""}
     <div class="actions">${btns}${motif}<button data-act="lettre" data-siren="${esc(c.siren)}">Lettre</button>${dirty ? '<span class="dirty">non enregistré</span>' : ""}</div>
     <textarea class="note" data-act="note" data-siren="${esc(c.siren)}" placeholder="Note…">${esc(e ? e.note || "" : "")}</textarea>
   </article>`;
@@ -960,6 +988,12 @@ $("list").addEventListener("click", (ev) => {
   if (l) { ouvrirLettre(cibles.find((c) => c.siren === l.dataset.siren)); return; }
   const r = ev.target.closest("button[data-act='relance']");
   if (r) { setDecision(r.dataset.siren, {relance_le: new Date().toISOString().slice(0, 10)}); const y0 = window.scrollY; render(); window.scrollTo(0, y0); return; }
+  const su = ev.target.closest("button[data-act='suite']");
+  if (su) {
+    const cur = etat(cibles.find((c) => c.siren === su.dataset.siren)), v = cur && cur.suite === su.dataset.suite ? "" : su.dataset.suite;   // second clic : annule
+    setDecision(su.dataset.siren, {suite: v, suite_le: v ? new Date().toISOString().slice(0, 10) : ""});
+    const y2 = window.scrollY; render(); window.scrollTo(0, y2); return;
+  }
   const b = ev.target.closest("button[data-act='set']"); if (!b) return;
   const siren = b.dataset.siren, cur = etat(cibles.find((c) => c.siren === siren));
   const statut = cur && cur.statut === b.dataset.statut ? "" : b.dataset.statut;  // second clic : annule
