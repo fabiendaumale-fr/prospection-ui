@@ -117,6 +117,12 @@
   <label>APE commence par<input id="fApe" placeholder="ex : 47, 4791"></label>
   <label>CA min (k€)<input id="fCaMin" type="number" min="0"></label>
   <label>CA max (k€)<input id="fCaMax" type="number" min="0"></label>
+  <label>Tranche de CA
+    <select id="fCaTr"><option value="">Toutes</option><option value="inconnu">Inconnu</option><option value="0">Moins de 1 M€</option>
+      <option value="1">1 à 3 M€</option><option value="2">3 à 10 M€</option><option value="3">Plus de 10 M€</option></select></label>
+  <label title="Résultat net du dernier exercice connu">Rentabilité (résultat net)
+    <select id="fRenta"><option value="">Toutes</option><option value="inconnu">Inconnue</option><option value="neg">Négative</option>
+      <option value="0">Moins de 100 k€</option><option value="1">100 à 300 k€</option><option value="2">300 à 500 k€</option><option value="3">Plus de 500 k€</option></select></label>
   <label title="Âge du dirigeant le plus âgé identifié (société, ou holding patrimoniale qui la détient)">Âge dirigeant<select id="fAge"><option value="">Tous</option><option value="55">55 ans et plus</option><option value="60">60 ans et plus</option></select></label>
   <label>Site
     <select id="fSite"><option value="">Tous</option><option value="vente">Vente en ligne (plateforme détectée ou panier probable)</option>
@@ -479,7 +485,7 @@ function renderSuivi() {
 $("suiviCorps").addEventListener("click", (ev) => {
   if (ev.target.closest("#btnRelances")) { $("fStatut").value = "relance"; $("fCourrier").value = "tous"; shown = PAGE; touched.clear(); render(); if ($("list").scrollIntoView) $("list").scrollIntoView({behavior: "smooth", block: "start"}); return; }
   if (!ev.target.closest("#btnPrio")) return;
-  for (const id of ["fText", "fDep", "fApe", "fCaMin", "fCaMax", "fAge"]) $(id).value = "";
+  for (const id of ["fText", "fDep", "fApe", "fCaMin", "fCaMax", "fAge", "fCaTr", "fRenta"]) $(id).value = "";
   $("fStatut").value = "none"; $("fCourrier").value = "non"; $("fSite").value = "vente"; $("fFiltre").value = ""; $("fCalib").checked = false; $("fPhysique").checked = true; $("fFiliale").checked = false; $("fZone").checked = true; $("fSansCa").checked = true; $("fOrigine").value = "";
   shown = PAGE; touched.clear(); render(); if ($("list").scrollIntoView) $("list").scrollIntoView({behavior: "smooth", block: "start"});
 });
@@ -865,10 +871,13 @@ function siteClasse(c) {
   }
   return c.site_etat === "non_cherche" ? "non_cherche" : "aucun";
 }
+/* tranches : bornes basses incluses (1 M€ appartient à « 1 à 3 M€ », 100 k€ à « 100 à 300 k€ »…) */
+function trancheCa(v) { return v == null ? "inconnu" : v < 1e6 ? "0" : v < 3e6 ? "1" : v < 10e6 ? "2" : "3"; }
+function trancheRenta(v) { return v == null ? "inconnu" : v < 0 ? "neg" : v < 1e5 ? "0" : v < 3e5 ? "1" : v < 5e5 ? "2" : "3"; }
 function filtered(over = {}) {
   const t = $("fText").value.trim().toLowerCase(), st = over.st ?? $("fStatut").value, cr = over.cr ?? $("fCourrier").value, apes = $("fApe").value.split(",").map((x) => x.trim()).filter(Boolean);
   const deps = $("fDep").value.split(",").map((x) => x.trim()).filter(Boolean);
-  const caMin = parseFloat($("fCaMin").value), caMax = parseFloat($("fCaMax").value), ageMin = parseFloat($("fAge").value);
+  const caTr = $("fCaTr").value, renta = $("fRenta").value, caMin = parseFloat($("fCaMin").value), caMax = parseFloat($("fCaMax").value), ageMin = parseFloat($("fAge").value);
   const fFiltre = $("fFiltre").value, site = $("fSite").value, calib = $("fCalib").checked, noFil = $("fFiliale").checked, noPhys = $("fPhysique").checked;
   let out = cibles.filter((c) => {
     const e = etat(c), s = e ? e.statut : null;
@@ -886,7 +895,7 @@ function filtered(over = {}) {
     if (calib && !c.calib) return false;
     if (noFil && c.filiale) return false;
     if ($("fZone").checked && !zoneOk(c)) return false;
-    if ($("fSansCa").checked && sansInfoCa(c) && !(c.source || "").startsWith("api:casse_vhu")) return false;
+    if ($("fSansCa").checked && caTr !== "inconnu" && sansInfoCa(c) && !(c.source || "").startsWith("api:casse_vhu")) return false;
     if (fFiltre && filtreDe(c) !== fFiltre) return false;
     if (!correspondOrigine(c, $("fOrigine").value)) return false;
     if (noPhys && c.physique) return false;
@@ -895,6 +904,8 @@ function filtered(over = {}) {
     if (deps.length && !deps.some((d) => (c.cp || "").startsWith(d))) return false;
     if (!isNaN(caMin) && !(c.ca != null && c.ca >= caMin * 1000)) return false;
     if (!isNaN(caMax) && !(c.ca != null && c.ca <= caMax * 1000)) return false;
+    if (caTr && trancheCa(c.ca) !== caTr) return false;
+    if (renta && trancheRenta(c.resultat) !== renta) return false;
     if (!isNaN(ageMin) && !(c.age != null && c.age >= ageMin)) return false;
     // tant que le site n'a pas été recherché, la cible n'a rien à montrer : on la masque (sauf si tu as déjà pris une décision, ou si tu demandes « Pas encore recherché »)
     if (siteClasse(c) === "non_cherche" && site !== "non_cherche" && !s) return false;
@@ -1017,7 +1028,7 @@ $("btnSettings").addEventListener("click", () => { $("setup").hidden = !$("setup
 $("btnCfgSave").addEventListener("click", () => { cfg = {repo: $("inRepo").value.trim(), token: $("inToken").value.trim()}; saveCfg(); loadAll(); });
 $("btnCfgClear").addEventListener("click", () => { cfg = {repo: cfg.repo}; saveCfg(); $("inToken").value = ""; setMsg("Jeton effacé de ce navigateur."); });
 $("more").addEventListener("click", () => { shown += PAGE; render(); });
-["fText", "fStatut", "fCourrier", "fDep", "fApe", "fCaMin", "fCaMax", "fAge", "fSite", "fSort", "fCalib", "fScore", "fFiliale", "fPhysique", "fOrigine", "fFiltre", "fZone", "fSansCa"].forEach((id) =>
+["fText", "fStatut", "fCourrier", "fDep", "fApe", "fCaMin", "fCaMax", "fAge", "fCaTr", "fRenta", "fSite", "fSort", "fCalib", "fScore", "fFiliale", "fPhysique", "fOrigine", "fFiltre", "fZone", "fSansCa"].forEach((id) =>
   $(id).addEventListener("input", () => { shown = PAGE; touched.clear(); render(); }));
 window.addEventListener("beforeunload", (e) => { if (Object.keys(pending).length) { e.preventDefault(); e.returnValue = ""; } });
 
